@@ -1,8 +1,12 @@
 ﻿using CSharpAnalyzer;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+
 namespace CodeSmellFinder
 {
     /// <summary>
@@ -39,7 +43,7 @@ namespace CodeSmellFinder
         {
 
             Logger.Log(Logger.LogLevel.Debug, "Analyzing: " + data["Name"].ToString());
-            var queryRes = data.SelectTokens($"$..VariablesList[?({Utility.QueryStringMultipleParms(".", new List<string>{"Name","Kind"}, new List<string>{varName,"Use"}, "==", "||")})]");
+            var queryRes = data.SelectTokens($"$..VariablesList[?({Utility.QueryStringMultipleParms(".", new List<string> { "Name", "Kind" }, new List<string> { varName, "Use" }, "==", "||")})]");
 
             return new JArray(queryRes);
         }
@@ -172,7 +176,7 @@ namespace CodeSmellFinder
                             {
                                 if (!Utility.ListInString(types, type)) continue;
                             }
-                                
+
                         }
                         if (names != null)
                         {
@@ -488,7 +492,7 @@ namespace CodeSmellFinder
         /// <param name="methods">The list of methods where to analyze the invocation</param>
         /// <param name="collection">The type of methods to check (Methods or Constructors)</param>
         /// <returns>A Jarray containing the smells found</returns>
-        public static JArray DependenciesInMethods(JArray data, List<string> types, List<string> methods, string collection, string invParam,bool compType)
+        public static JArray DependenciesInMethods(JArray data, List<string> types, List<string> methods, string collection, string invParam, bool compType)
         {
             //Aggiugere se possibile il full name del returntype di un invocation
             JArray results = new JArray();
@@ -586,7 +590,7 @@ namespace CodeSmellFinder
             return smells;
         }
 
-        
+
 
 
         /// <summary>
@@ -865,7 +869,7 @@ namespace CodeSmellFinder
             JArray smells = new JArray();
             foreach (JToken token in data)
             {
-               
+
                 if (token is JObject)
                 {
                     JObject cu = token as JObject;
@@ -1112,42 +1116,85 @@ namespace CodeSmellFinder
         /// <param name="varType">The type of the variables</param>
         /// <param name="varNames">The name of the variables</param>
         /// <returns>A Jarray containing the smells found</returns>
-        public static JArray ChangesToVariableOfTypeInMethods(JArray data, List<string> methods, string varKind, string varType, List<string> varNames)
+
+        public static JArray ChangesToVariableOfTypeInMethods(
+            JArray data,
+            List<string> methods,
+            string varKind,
+            string varType,
+            List<string> varNames)
         {
             JArray smells = new JArray();
-            foreach(JToken compUnit in data)
+
+            foreach (JToken compUnit in data)
             {
-                if(compUnit is JObject)
+                if (!(compUnit is JObject))
+                    continue;
+
+                Logger.Log(
+                    Logger.LogLevel.Debug,
+                    "Analyzing: " + compUnit["Name"]);
+
+                var query = compUnit.SelectTokens(
+                    $"$..Methods[?({Utility.QueryString(".", "Name", methods, "==", "||")})]");
+
+                JArray res = new JArray(query);
+
+                foreach (JToken met in res)
                 {
-                    Logger.Log(Logger.LogLevel.Debug, "Analyzing: " + compUnit["Name"].ToString());
-                    var query = compUnit.SelectTokens($"$..Methods[?({Utility.QueryString(".", "Name", methods, "==", "||")})]");
-                    JArray res = new JArray(query);
-                    foreach(JToken met in res)
+                    List<MethodReference> methodsToCheck =
+                        new List<MethodReference>();
+
+                    List<string> checkedMethods =
+                        new List<string>();
+
+                    foreach (JToken inv in met.SelectTokens("$..Invocations[*]"))
                     {
-                        //get all invocations to check
-                        List<MethodReference> methodsToCheck = new List<MethodReference>();
-                        List<string> checkedMethods = new List<string>();
-                        JArray invocations = new JArray(met.SelectTokens("$..Invocations"));
-                        foreach(JToken inv in invocations.Values())
-                        {
-                            string fullName = inv["FullName"].ToString();
-                            int line = (int)inv["Line"];
-                            methodsToCheck.Add(new MethodReference(fullName, line));
-                        }
-                        smells.Merge(SearchVariablesOfKind(compUnit, met, "..", varKind, varType, varNames));
-                        JArray results = SearchVariablesOfKindInInvocations(data, methodsToCheck, checkedMethods, varKind, varType, varNames);
-                        if (results.Count() <= 0) continue;
-                        JObject s = new JObject();
-                        s.Add("Script", compUnit["FileName"]);
-                        s.Add("Method", met["FullName"]);
-                        s.Add("Line", met["Line"]);
-                        s.Add("Traceback", results);
-                        smells.Add(s);
+                        string fullName = (string)inv["FullName"];
+
+                        if (string.IsNullOrEmpty(fullName))
+                            continue;
+
+                        int line = (int?)inv["Line"] ?? 0;
+
+                        methodsToCheck.Add(
+                            new MethodReference(fullName, line));
                     }
+
+                    smells.Merge(
+                        SearchVariablesOfKind(
+                            compUnit,
+                            met,
+                            "..",
+                            varKind,
+                            varType,
+                            varNames));
+
+                    JArray results = SearchVariablesOfKindInInvocations(
+                        data,
+                        methodsToCheck,
+                        checkedMethods,
+                        varKind,
+                        varType,
+                        varNames);
+
+                    if (results.Count <= 0)
+                        continue;
+
+                    JObject s = new JObject();
+
+                    s.Add("Script", compUnit["FileName"]);
+                    s.Add("Method", met["FullName"]);
+                    s.Add("Line", met["Line"]);
+                    s.Add("Traceback", results);
+
+                    smells.Add(s);
                 }
             }
+
             return smells;
         }
+
         /// <summary>
         /// Search variables with specified paramenters inside a jtoken
         /// </summary>
@@ -1196,40 +1243,610 @@ namespace CodeSmellFinder
         /// <param name="varType">The type of the variables</param>
         /// <param name="varNames">The name of the variables</param>
         /// <returns>A Jarray containing the smells found</returns>
-        public static JArray SearchVariablesOfKindInInvocations(JArray data, List<MethodReference> methodsToCheck, List<string> checkedMethods, string varKind, string varType, List<string> varNames)
+
+        public static JArray SearchVariablesOfKindInInvocations(
+            JArray data,
+            List<MethodReference> methodsToCheck,
+            List<string> checkedMethods,
+            string varKind,
+            string varType,
+            List<string> varNames)
         {
             JArray smells = new JArray();
+
             List<MethodReference> metToCk = new List<MethodReference>();
-            foreach(MethodReference mr in methodsToCheck)
+
+            foreach (MethodReference mr in methodsToCheck)
             {
-                if (checkedMethods.Contains(mr.FullName)) continue;
+                if (checkedMethods.Contains(mr.FullName))
+                    continue;
+
                 checkedMethods.Add(mr.FullName);
-                //get the compilation unit that contain the method to analyze
-                var queryRes = data.SelectTokens($"$.[?(@..Methods[?(@.FullName == '{mr.FullName}')])]");
-                if (queryRes.Count() < 0) continue;
-                JArray compUnit = new JArray(queryRes);
-                //get the list invocations of the method to analyze
-                queryRes = compUnit.SelectTokens($"$..Methods[?(@FullName == '{mr.FullName}')]..Invocations");
-                JArray invocations = new JArray(queryRes);
-                foreach (JToken inv in invocations.Values())
+
+                // Find compilation unit and method without dynamic JSONPath
+                JObject compUnit = null;
+                JToken method = null;
+
+                foreach (JObject unit in data.OfType<JObject>())
                 {
-                    string fullName = inv["FullName"].ToString();
-                    if (checkedMethods.Contains(fullName)) continue;
-                    metToCk.Add(new MethodReference(inv["FullName"].ToString(), (int)inv["Line"]));
+                    method = unit
+                        .SelectTokens("$..Methods[*]")
+                        .FirstOrDefault(x =>
+                            string.Equals(
+                                (string)x["FullName"],
+                                mr.FullName,
+                                StringComparison.Ordinal));
+
+                    if (method != null)
+                    {
+                        compUnit = unit;
+                        break;
+                    }
                 }
-                var m = compUnit.SelectToken($"..Methods[?(@.FullName == '{mr.FullName}')]");
-                if (m == null) continue;
-                smells.Merge(SearchVariablesOfKind(compUnit.First(), m, "..", varKind, varType, varNames));
-                JArray results = SearchVariablesOfKindInInvocations(data, metToCk, checkedMethods, varKind, varType, varNames);
-                if (results.Count() <= 0) continue;
+
+                if (compUnit == null || method == null)
+                    continue;
+
+                // Get invocations of the method
+                foreach (JToken inv in method.SelectTokens("$..Invocations[*]"))
+                {
+                    string fullName = (string)inv["FullName"];
+
+                    if (string.IsNullOrEmpty(fullName))
+                        continue;
+
+                    if (checkedMethods.Contains(fullName))
+                        continue;
+
+                    int line = (int?)inv["Line"] ?? 0;
+
+                    metToCk.Add(new MethodReference(fullName, line));
+                }
+
+                smells.Merge(
+                    SearchVariablesOfKind(
+                        compUnit,
+                        method,
+                        "..",
+                        varKind,
+                        varType,
+                        varNames));
+
+                // Recursively check invoked methods
+                JArray results = SearchVariablesOfKindInInvocations(
+                    data,
+                    metToCk,
+                    checkedMethods,
+                    varKind,
+                    varType,
+                    varNames);
+
+                if (results.Count <= 0)
+                    continue;
+
                 JObject s = new JObject();
-                s.Add("Script", compUnit.First()["FileName"]);
+                s.Add("Script", compUnit["FileName"]);
                 s.Add("Invocation", mr.FullName);
                 s.Add("Line", mr.Line);
                 s.Add("Traceback", results);
+
                 smells.Add(s);
+            }
+
+            return smells;
+        }
+
+        private static bool IsEventOrDelegate(JToken variable)
+        {
+            string kind = variable["VariableKind"]?.ToString();
+
+            return kind == "Event" ||
+                   kind == "Delegate";
+        }
+
+        public static JArray SearchSmellOfSubscription(JArray data)
+        {
+            JArray smells = new JArray();
+            foreach (JToken file in data)
+            {
+                foreach (JToken clas in file.SelectTokens("$.Classes[*]"))
+                {
+                    IEnumerable<JToken> subscribtions = clas
+                        .SelectTokens("$.Methods[*]..Variables[?(@.Variable.AssignmentKind == 'AddAssignmentExpression')]")
+                        .Concat(clas.SelectTokens("$.Constructors[*]..Variables[?(@.Variable.AssignmentKind == 'AddAssignmentExpression')]"))
+                        .Where(x => IsEventOrDelegate(x["Variable"]));
+
+
+                    IEnumerable<JToken> unsubscribtions = clas
+                        .SelectTokens("$.Methods[*]..Variables[?(@.Variable.AssignmentKind == 'SubtractAssignmentExpression')]")
+                        .Concat(clas.SelectTokens("$.Constructors[*]..Variables[?(@.Variable.AssignmentKind == 'SubtractAssignmentExpression')]"))
+                        .Where(x => IsEventOrDelegate(x["Variable"]));
+
+                    if (subscribtions.Count() == 0) continue;
+
+                    foreach (JToken sub in subscribtions)
+                    {
+                        JToken variable = sub["Variable"];
+
+                        bool isUnsubscribed = unsubscribtions.Any(unsub => unsub["Variable"]["Assignment"].ToString() == variable["Assignment"].ToString() &&
+                        unsub["Variable"]["Name"].ToString() == variable["Name"].ToString());
+
+                        if (isUnsubscribed) continue;
+
+                        JObject smell = new JObject();
+
+                        smell.Add("Script", file["FileName"]);
+                        smell.Add("Class", clas["FullName"]);
+                        smell.Add("Event", variable["Name"]);
+                        smell.Add("Handler", variable["Assignment"]);
+                        smell.Add("Line", variable["AssignmentLine"]);
+                        smell.Add(
+                            "Reason",
+                            "No matching unsubscription found in the analyzed class.");
+
+                        smells.Add(smell);
+                    }
+                }
             }
             return smells;
         }
+
+        public static JArray SearchRepeatedDependentStateUpdate(JArray data)
+        {
+            JArray smells = new JArray();
+
+            var updateMethods = new HashSet<string>
+            {
+                "Update",
+                "LateUpdate",
+                "FixedUpdate"
+            };
+
+            foreach (JToken file in data)
+            {
+                var classesToProcess = new Stack<JToken>();
+
+                foreach (JToken clas in file.SelectTokens("$..Classes[*]"))
+                    classesToProcess.Push(clas);
+
+                while (classesToProcess.Count > 0)
+                {
+                    JToken clas = classesToProcess.Pop();
+
+                    foreach (JToken innerClass in clas["InnerClasses"] ?? new JArray())
+                        classesToProcess.Push(innerClass);
+
+                    string classFullName = clas["FullName"]?.ToString();
+
+                    if (string.IsNullOrEmpty(classFullName))
+                        continue;
+
+                    string prefix = classFullName + ".";
+                    var allMethods = clas.SelectTokens("$.Methods[*]");
+                    var methods = allMethods.Where(method =>
+                            updateMethods.Contains((string)method["Name"]));
+
+                    var properties = (clas["Properties"] as JArray ?? new JArray())
+                        .GroupBy(p => classFullName + "." + (string)p["Name"])
+                        .ToDictionary(
+                            g => g.Key,
+                            g => g.First()
+                        );
+
+                    foreach (JToken method in methods)
+                    {
+                        foreach (JToken ifBlock in method.SelectTokens("$..IfBlocks[*]"))
+                        {
+                            JToken condition = ifBlock["Condition"];
+                            string expressionType =
+                                (string)condition?["ExpressionType"];
+
+                            if (expressionType == "LogicalAndExpression" ||
+                                expressionType == "LogicalOrExpression")
+                            {
+                                continue;
+                            }
+
+                            string conditionText = string.Join(" ",
+                                ifBlock["Condition"]?["Tokens"]?
+                                .Select(t => t.ToString())
+                                ?? Enumerable.Empty<string>());
+
+
+                            bool isFound = false;
+
+                            foreach (JToken property in condition["Properties"] as JArray ?? new JArray())
+                            {
+                                string fullName;
+
+                                if (properties.TryGetValue(property.ToString(), out JToken propertyInfo))
+                                {
+                                    fullName = (string)propertyInfo["Name"];
+                                }
+                                else
+                                {
+                                    fullName = property.ToString();
+                                }
+
+                                int lastDot = fullName.LastIndexOf('.');
+
+                                string ownerClass = lastDot >= 0
+                                    ? fullName.Substring(0, lastDot)
+                                    : "";
+
+                                if (ownerClass != classFullName)
+                                {
+                                    isFound = true;
+                                    smells.Add(new JObject
+                                    {
+                                        ["Script"] = file["FileName"],
+                                        ["Class"] = clas["FullName"],
+                                        ["Method"] = method["FullName"],
+                                        ["Dependency"] = fullName,
+                                        ["CachedField"] = null,
+                                        ["Condition"] = conditionText,
+                                        ["Line"] = ifBlock["StartLine"],
+                                        ["AssignmentLine"] = null,
+                                        ["Reason"] =
+                                            "A dependent object's state is accessed " +
+                                            "in an update method condition."
+                                    });
+                                }
+                            }
+
+                            if (isFound) continue;
+
+                            foreach (JToken property in condition["Fields"] as JArray ?? new JArray())
+                            {
+                                string fullName = property.ToString();
+
+                                int lastDot = fullName.LastIndexOf('.');
+
+                                string ownerClass = lastDot >= 0
+                                    ? fullName.Substring(0, lastDot)
+                                    : "";
+
+                                if (ownerClass != classFullName)
+                                {
+                                    smells.Add(new JObject
+                                    {
+                                        ["Script"] = file["FileName"],
+                                        ["Class"] = clas["FullName"],
+                                        ["Method"] = method["FullName"],
+                                        ["Dependency"] = fullName,
+                                        ["CachedField"] = null,
+                                        ["Condition"] = conditionText,
+                                        ["Line"] = ifBlock["StartLine"],
+                                        ["AssignmentLine"] = null,
+                                        ["Reason"] =
+                                            "A dependent object's state is accessed " +
+                                            "in an update method condition."
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return smells;
+        }
+
+        public static JArray SearchStopAllCoroutines(JArray data)
+        {
+            JArray smells = new JArray();
+
+            foreach (JToken file in data)
+            {
+                foreach (JToken invocation in file.SelectTokens("$..Invocations[*]"))
+                {
+                    string name = (string)invocation["Name"];
+
+                    if (string.IsNullOrEmpty(name))
+                        continue;
+
+                    string methodName = name.Substring(name.LastIndexOf('.') + 1);
+
+                    if (methodName != "StopAllCoroutines")
+                        continue;
+
+                    JObject smell = new JObject();
+
+                    smell.Add("Type", "StopAllCoroutines");
+                    smell.Add("Script", file["FileName"]);
+                    smell.Add("Invocation", name);
+                    smell.Add("Line", invocation["Line"]);
+                    smell.Add(
+                        "Reason",
+                        "StopAllCoroutines stops all coroutines on the target " +
+                        "MonoBehaviour. Check whether stopping only a specific " +
+                        "coroutine is sufficient.");
+
+                    smells.Add(smell);
+                }
+            }
+
+            return smells;
+        }
+
+
+
+        public static JArray SearchMagicStringArguments(JArray data)
+        {
+            JArray smells = new JArray();
+
+            foreach (JToken file in data)
+            {
+                foreach (JToken invocation in file.SelectTokens("$..Invocations[*]"))
+                {
+                    foreach (JToken argument in invocation.SelectTokens("$.Arguments[*]"))
+                    {
+                        string argumentText = (string)argument["Argument"];
+
+                        if (string.IsNullOrWhiteSpace(argumentText))
+                            continue;
+
+                        var expression = SyntaxFactory.ParseExpression(argumentText);
+
+                        if (expression.ContainsDiagnostics)
+                            continue;
+
+                        while (expression is ParenthesizedExpressionSyntax parentheses)
+                        {
+                            expression = parentheses.Expression;
+                        }
+
+                        var literal = expression as LiteralExpressionSyntax;
+
+                        if (literal == null ||
+                            literal.Kind() != SyntaxKind.StringLiteralExpression)
+                        {
+                            continue;
+                        }
+
+                        JObject smell = new JObject();
+
+                        smell.Add("Script", file["FileName"]);
+                        smell.Add("Invocation", invocation["Name"]);
+                        smell.Add("Argument", argumentText);
+                        smell.Add("Value", literal.Token.ValueText);
+                        smell.Add("Line", invocation["Line"]);
+                        smell.Add(
+                            "Reason",
+                            "A string literal is passed directly as an argument. " +
+                            "Check whether it should be a named identifier.");
+
+                        smells.Add(smell);
+                    }
+                }
+            }
+
+            return smells;
+        }
+
+        public static JArray SearchMaterialWithoutCleanup(JArray data)
+        {
+            JArray smells = new JArray();
+
+            var rendererTypes = new HashSet<string>
+    {
+        "Renderer",
+        "MeshRenderer",
+        "SkinnedMeshRenderer",
+        "SpriteRenderer",
+        "LineRenderer",
+        "TrailRenderer",
+        "ParticleSystemRenderer"
+    };
+
+            foreach (JToken file in data)
+            {
+                var classes = new HashSet<JToken>(
+                    file.SelectTokens("$..Classes[*]")
+                        .Concat(file.SelectTokens("$..InnerClasses[*]")));
+
+                foreach (JToken clas in classes)
+                {
+                    var fields = clas.SelectTokens("$.Fields[*]").ToList();
+
+                    var methods = clas.SelectTokens("$.Methods[*]")
+                        .Concat(clas.SelectTokens("$.Constructors[*]"))
+                        .ToList();
+
+                    var reported = new HashSet<string>();
+
+                    foreach (JToken method in methods)
+                    {
+                        var assignments = method.SelectTokens(
+                            "$..Variables[?(@.Variable.Kind == 'Assignment')]");
+
+                        foreach (JToken item in assignments)
+                        {
+                            JToken variable = item["Variable"];
+
+                            string right = (string)variable?["Assignment"];
+                            string left = (string)variable?["Name"];
+
+                            if (string.IsNullOrWhiteSpace(right))
+                                continue;
+
+                            var expression = SyntaxFactory.ParseExpression(right);
+
+                            if (expression.ContainsDiagnostics)
+                                continue;
+
+                            var accesses = expression.DescendantNodesAndSelf()
+                                .OfType<MemberAccessExpressionSyntax>()
+                                .ToList();
+
+
+                            if (!string.IsNullOrWhiteSpace(left))
+                            {
+                                var target = SyntaxFactory.ParseExpression(left);
+
+                                if (!target.ContainsDiagnostics)
+                                {
+                                    accesses.AddRange(
+                                        target.DescendantNodes()
+                                            .OfType<MemberAccessExpressionSyntax>());
+                                }
+                            }
+
+                            foreach (var access in accesses)
+                            {
+                                string property = access.Name.Identifier.ValueText;
+
+                                if (property != "material" && property != "materials")
+                                    continue;
+
+                                string receiver = NormalizeMaterialReference(
+                                    access.Expression.ToString());
+
+
+                                JToken rendererField = fields.FirstOrDefault(field =>
+                                    (string)field["Name"] == receiver);
+
+                                if (rendererField == null)
+                                    continue;
+
+                                string type = (string)rendererField["Type"] ?? "";
+
+                                type = type.Replace("global::", "");
+                                string shortType = type.Split('.').Last();
+
+                                if (!rendererTypes.Contains(shortType) ||
+                                    (type.Contains(".") &&
+                                     type != "UnityEngine." + shortType))
+                                {
+                                    continue;
+                                }
+
+                                bool isArray = property == "materials";
+
+
+                                bool savesReference =
+                                    expression.WithoutTrivia().ToString() ==
+                                    access.WithoutTrivia().ToString();
+
+                                string savedReference = savesReference
+                                    ? NormalizeMaterialReference(left)
+                                    : null;
+
+                                bool savedInField =
+                                    savesReference &&
+                                    (string)variable["VariableKind"] == "Field" &&
+                                    fields.Any(field =>
+                                        (string)field["Name"] == savedReference);
+
+                                bool cleanupFound = false;
+
+                                if (!isArray &&
+                                    !string.IsNullOrEmpty(savedReference))
+                                {
+
+                                    IEnumerable<JToken> cleanupMethods = savedInField
+                                        ? (IEnumerable<JToken>)methods
+                                        : new[] { method };
+
+                                    foreach (JToken cleanupMethod in cleanupMethods)
+                                    {
+                                        foreach (JToken call in cleanupMethod
+                                            .SelectTokens("$..Invocations[*]"))
+                                        {
+                                            if (!IsUnityMaterialDestroy(call))
+                                                continue;
+
+                                            JToken argument =
+                                                (call["Arguments"] as JArray)?
+                                                .FirstOrDefault();
+
+                                            string destroyedReference =
+                                                NormalizeMaterialReference(
+                                                    (string)argument?["Argument"]);
+
+                                            if (destroyedReference != savedReference)
+                                                continue;
+
+                                            cleanupFound = true;
+                                            break;
+                                        }
+
+                                        if (cleanupFound)
+                                            break;
+                                    }
+                                }
+
+                                if (cleanupFound)
+                                    continue;
+
+                                string line =
+                                    (string)variable["AssignmentLine"] ?? "";
+
+                                string key =
+                                    (string)method["FullName"] + "|" +
+                                    line + "|" + access.ToString();
+
+                                if (!reported.Add(key))
+                                    continue;
+
+                                smells.Add(new JObject
+                                {
+                                    ["Script"] = file["FileName"]?.DeepClone(),
+                                    ["Class"] = clas["FullName"]?.DeepClone(),
+                                    ["Method"] = method["FullName"]?.DeepClone(),
+                                    ["Renderer"] = receiver,
+                                    ["Access"] = access.ToString(),
+                                    ["MaterialReference"] = savedReference,
+                                    ["Line"] =
+                                        variable["AssignmentLine"]?.DeepClone(),
+                                    ["Status"] = "Candidate",
+                                    ["Reason"] = isArray
+                                        ? "Material array acquired. Element cleanup " +
+                                          "requires manual verification."
+                                        : savesReference
+                                            ? "No matching explicit material cleanup " +
+                                              "was found in the analyzed scope."
+                                            : "Material accessed without directly " +
+                                              "saving its reference. Verify ownership " +
+                                              "and cleanup manually."
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            return smells;
+        }
+
+        private static string NormalizeMaterialReference(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return "";
+
+            value = value.Trim();
+
+            if (value.StartsWith("this.", StringComparison.Ordinal))
+                value = value.Substring(5);
+
+            return value;
+        }
+
+        private static bool IsUnityMaterialDestroy(JToken invocation)
+        {
+
+            string fullName = (string)invocation["FullName"] ?? "";
+
+            int parametersStart = fullName.IndexOf('(');
+
+            string methodName = parametersStart >= 0
+                ? fullName.Substring(0, parametersStart)
+                : fullName;
+
+            methodName = methodName.Replace("global::", "").Trim();
+
+            return methodName == "UnityEngine.Object.Destroy" ||
+                   methodName == "UnityEngine.Object.DestroyImmediate";
+        }
+
     }
 }

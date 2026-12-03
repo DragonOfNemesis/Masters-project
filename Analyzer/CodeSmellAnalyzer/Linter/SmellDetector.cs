@@ -457,6 +457,94 @@ namespace CodeSmellFinder
             Logger.Log(Logger.LogLevel.Debug, "Done!");
             return result;
         }
+
+        public static JObject SubscriptionWithoutUnsubscription(JArray data)
+        {
+            Logger.Log(Logger.LogLevel.Debug, "Searching subscriptions without unsubscriptions...");
+            JObject result = new JObject();
+            result.Add("Name", "Subscription Without Unsubscription");
+            JArray smells = new JArray();
+            smells.Merge(DataExtractor.SearchSmellOfSubscription(data));
+            result.Add("Occurrency", smells.Count());
+            result.Add("Smells", smells);
+            Logger.Log(Logger.LogLevel.Debug, "Done!");
+            return result;
+        }
+
+        public static JObject RepeatedDependentStateUpdate(JArray data)
+        {
+            Logger.Log(
+                Logger.LogLevel.Debug,
+                "Searching repeated dependent state updates...");
+
+            JArray smells = DataExtractor.SearchRepeatedDependentStateUpdate(data);
+
+            JObject result = new JObject();
+
+            result.Add("Name", "Repeated Dependent State Update");
+            result.Add("Occurrency", smells.Count);
+            result.Add("Smells", smells);
+
+            Logger.Log(Logger.LogLevel.Debug, "Done!");
+
+            return result;
+        }
+
+        public static JObject CoroutineSmells(JArray data)
+        {
+            Logger.Log(Logger.LogLevel.Debug, "Searching coroutine smells...");
+
+            JArray smells = new JArray();
+
+            smells.Merge(DataExtractor.SearchStopAllCoroutines(data));
+
+            JObject result = new JObject();
+
+            result.Add("Name", "Coroutine Smells");
+            result.Add("Occurrency", smells.Count);
+            result.Add("Smells", smells);
+
+            Logger.Log(Logger.LogLevel.Debug, "Done!");
+
+            return result;
+        }
+
+        public static JObject MagicStringArguments(JArray data)
+        {
+            Logger.Log(Logger.LogLevel.Debug, "Searching magic string arguments...");
+
+            JArray smells = DataExtractor.SearchMagicStringArguments(data);
+
+            JObject result = new JObject();
+
+            result.Add("Name", "Magic String Arguments");
+            result.Add("Occurrency", smells.Count);
+            result.Add("Smells", smells);
+
+            Logger.Log(Logger.LogLevel.Debug, "Done!");
+
+            return result;
+        }
+
+        public static JObject MaterialWithoutCleanup(JArray data)
+        {
+            Logger.Log(
+                Logger.LogLevel.Debug,
+                "Searching materials without cleanup...");
+
+            JArray smells = DataExtractor.SearchMaterialWithoutCleanup(data);
+
+            JObject result = new JObject
+            {
+                ["Name"] = "Material Without Cleanup",
+                ["Occurrency"] = smells.Count,
+                ["Smells"] = smells
+            };
+
+            Logger.Log(Logger.LogLevel.Debug, "Done!");
+
+            return result;
+        }
     }
 }
 

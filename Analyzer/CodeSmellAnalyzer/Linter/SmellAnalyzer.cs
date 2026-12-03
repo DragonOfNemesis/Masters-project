@@ -233,6 +233,8 @@ namespace CodeSmellFinder
             }
             Logger.Log(Logger.LogLevel.Debug, "Done!");
         }
+
+
     }
 }
 
